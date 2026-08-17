@@ -1,112 +1,122 @@
-import express from 'express';
-import { pool } from '../database/connection';
-import { authenticate } from '../middleware/auth';
-import { v4 as uuidv4 } from 'uuid';
+import { Router, Request, Response } from 'express';
+import { pool } from '../database';
+import { CalculoEscoreService } from '../services/CalculoEscoreService';
 
-const router = express.Router();
+const router = Router();
 
-// GET /api/perfis/:usuarioId
-router.get('/:usuarioId', authenticate, async (req, res) => {
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const query = `
+      SELECT 
+        pf.*,
+        u.nome as usuario_nome,
+        u.email as usuario_email,
+        t.titulo as teste_titulo
+      FROM perfil_funcionario pf
+      LEFT JOIN usuario u ON u.id = pf.usuario_id
+      LEFT JOIN teste t ON t.id = pf.teste_id
+      WHERE pf.id = $1
+    `;
+
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Perfil nao encontrado' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (erro) {
+    console.error('Erro ao obter perfil:', erro);
+    res.status(500).json({ erro: 'Erro ao obter perfil' });
+  }
+});
+
+router.get('/usuario/:usuarioId', async (req: Request, res: Response) => {
   try {
     const { usuarioId } = req.params;
-    const result = await pool.query(
-      `SELECT id, usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao, ativo, data_criacao, data_atualizacao
-       FROM perfis_funcionarios
-       WHERE usuario_id = $1`,
-      [usuarioId]
-    );
+    const { limite = 50, offset = 0 } = req.query;
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Perfil não encontrado' });
-    }
+    const countQuery = 'SELECT COUNT(*) as total FROM perfil_funcionario WHERE usuario_id = $1';
+    const countResult = await pool.query(countQuery, [usuarioId]);
+    const total = parseInt(countResult.rows[0].total);
 
-    res.status(200).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao buscar perfil:', error);
-    res.status(500).json({ error: 'Erro ao buscar perfil' });
+    const query = `
+      SELECT 
+        pf.*,
+        t.titulo as teste_titulo,
+        t.descricao as teste_descricao
+      FROM perfil_funcionario pf
+      LEFT JOIN teste t ON t.id = pf.teste_id
+      WHERE pf.usuario_id = $1
+      ORDER BY pf.data_geracao DESC
+      LIMIT $2 OFFSET $3
+    `;
+
+    const result = await pool.query(query, [usuarioId, limite, offset]);
+
+    res.json({
+      dados: result.rows,
+      total,
+      limite: parseInt(limite as string),
+      offset: parseInt(offset as string)
+    });
+  } catch (erro) {
+    console.error('Erro ao obter perfis do usuario:', erro);
+    res.status(500).json({ erro: 'Erro ao obter perfis do usuario' });
   }
 });
 
-// POST /api/perfis
-router.post('/', authenticate, async (req, res) => {
+router.get('/usuario/:usuarioId/teste/:testeId', async (req: Request, res: Response) => {
   try {
-    const { usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao } = req.body;
+    const { usuarioId, testeId } = req.params;
 
-    if (!usuario_id || !cargo || !nivel_experiencia || !area_atuacao) {
-      return res.status(400).json({ error: 'Campos obrigatórios faltando' });
-    }
+    const query = `
+      SELECT 
+        pf.*,
+        u.nome as usuario_nome,
+        u.email as usuario_email,
+        t.titulo as teste_titulo,
+        t.descricao as teste_descricao
+      FROM perfil_funcionario pf
+      LEFT JOIN usuario u ON u.id = pf.usuario_id
+      LEFT JOIN teste t ON t.id = pf.teste_id
+      WHERE pf.usuario_id = $1 AND pf.teste_id = $2
+      ORDER BY pf.data_geracao DESC
+      LIMIT 1
+    `;
 
-    // Verificar se usuário existe
-    const userCheck = await pool.query(
-      'SELECT id FROM usuarios WHERE id = $1',
-      [usuario_id]
-    );
-    if (userCheck.rows.length === 0) {
-      return res.status(400).json({ error: 'Usuário não encontrado' });
-    }
-
-    const id = uuidv4();
-    const result = await pool.query(
-      `INSERT INTO perfis_funcionarios (id, usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao, ativo)
-       VALUES ($1, $2, $3, $4, $5, $6, true)
-       RETURNING id, usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao, ativo, data_criacao, data_atualizacao`,
-      [id, usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao || null]
-    );
-
-    res.status(201).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao criar perfil:', error);
-    res.status(500).json({ error: 'Erro ao criar perfil' });
-  }
-});
-
-// PUT /api/perfis/:id
-router.put('/:id', authenticate, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { cargo, nivel_experiencia, area_atuacao, ativo } = req.body;
-
-    const result = await pool.query(
-      `UPDATE perfis_funcionarios
-       SET cargo = COALESCE($2, cargo),
-           nivel_experiencia = COALESCE($3, nivel_experiencia),
-           area_atuacao = COALESCE($4, area_atuacao),
-           ativo = COALESCE($5, ativo),
-           data_atualizacao = CURRENT_TIMESTAMP
-       WHERE id = $1
-       RETURNING id, usuario_id, cargo, nivel_experiencia, area_atuacao, data_admissao, ativo, data_criacao, data_atualizacao`,
-      [id, cargo || null, nivel_experiencia || null, area_atuacao || null, ativo !== undefined ? ativo : null]
-    );
+    const result = await pool.query(query, [usuarioId, testeId]);
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Perfil não encontrado' });
+      return res.status(404).json({ erro: 'Perfil nao encontrado para este usuario e teste' });
     }
 
-    res.status(200).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao atualizar perfil:', error);
-    res.status(500).json({ error: 'Erro ao atualizar perfil' });
-  }
-});
+    const competenciasQuery = `
+      SELECT 
+        mc.competencia,
+        COUNT(rq.id) as total_questoes,
+        SUM(CASE WHEN rq.correta THEN 1 ELSE 0 END) as acertos,
+        ROUND((SUM(CASE WHEN rq.correta THEN 1 ELSE 0 END)::numeric / COUNT(rq.id) * 100), 2) as percentual_acerto
+      FROM mapeamento_competencia mc
+      LEFT JOIN questao q ON q.id = mc.questao_id
+      LEFT JOIN resposta_questao rq ON rq.questao_id = q.id
+      LEFT JOIN resultado_teste rt ON rt.id = rq.resultado_teste_id
+      WHERE rt.usuario_id = $1 AND rt.teste_id = $2
+      GROUP BY mc.competencia
+      ORDER BY percentual_acerto DESC
+    `;
 
-// DELETE /api/perfis/:id
-router.delete('/:id', authenticate, async (req, res) => {
-  try {
-    const { id } = req.params;
+    const competenciasResult = await pool.query(competenciasQuery, [usuarioId, testeId]);
 
-    const result = await pool.query(
-      'DELETE FROM perfis_funcionarios WHERE id = $1 RETURNING id',
-      [id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Perfil não encontrado' });
-    }
-
-    res.status(204).send();
-  } catch (error) {
-    console.error('Erro ao deletar perfil:', error);
-    res.status(500).json({ error: 'Erro ao deletar perfil' });
+    res.json({
+      perfil: result.rows[0],
+      competencias: competenciasResult.rows
+    });
+  } catch (erro) {
+    console.error('Erro ao obter perfil do teste:', erro);
+    res.status(500).json({ erro: 'Erro ao obter perfil do teste' });
   }
 });
 

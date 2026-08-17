@@ -1,26 +1,20 @@
 export interface PerfilFuncionario {
   id: string;
   usuario_id: string;
-  cargo: string;
-  nivel_experiencia: 'junior' | 'pleno' | 'senior' | 'especialista';
-  area_atuacao: string;
-  data_admissao?: Date;
-  ativo: boolean;
-  data_criacao: Date;
+  teste_id: string;
+  escore_geral: number;
+  competencias_fortes: string[];
+  competencias_fracas: string[];
+  recomendacoes?: string;
+  data_geracao: Date;
   data_atualizacao: Date;
 }
 
-export interface CriarPerfilFuncionarioDTO {
-  usuario_id: string;
-  cargo: string;
-  nivel_experiencia: 'junior' | 'pleno' | 'senior' | 'especialista';
-  area_atuacao: string;
-  data_admissao?: Date;
-}
-
-export interface AtualizarPerfilFuncionarioDTO {
-  cargo?: string;
-  nivel_experiencia?: 'junior' | 'pleno' | 'senior' | 'especialista';
-  area_atuacao?: string;
-  ativo?: boolean;
+export interface MapeamentoCompetencia {
+  id: string;
+  questao_id: string;
+  competencia: string;
+  nivel_esperado?: string;
+  peso: number;
+  data_criacao: Date;
 }

@@ -1,29 +1,27 @@
 export interface ResultadoTeste {
   id: string;
+  aplicacao_id: string;
   usuario_id: string;
   teste_id: string;
-  pontuacao: number;
-  percentual: number;
-  respostas_corretas: number;
-  total_questoes: number;
-  tempo_gasto_minutos?: number;
-  data_realizacao: Date;
-  data_criacao: Date;
+  escore_total: number;
+  escore_percentual: number;
+  tempo_total_segundos: number;
+  status: 'em_progresso' | 'concluido' | 'cancelado';
+  data_inicio: Date;
+  data_conclusao?: Date;
+  data_atualizacao: Date;
 }
 
-export interface CriarResultadoTesteDTO {
+export interface CriacaoResultadoTeste {
+  aplicacao_id: string;
   usuario_id: string;
   teste_id: string;
-  pontuacao: number;
-  percentual: number;
-  respostas_corretas: number;
-  total_questoes: number;
-  tempo_gasto_minutos?: number;
 }
 
-export interface AtualizarResultadoTesteDTO {
-  pontuacao?: number;
-  percentual?: number;
-  respostas_corretas?: number;
-  tempo_gasto_minutos?: number;
+export interface AtualizacaoResultadoTeste {
+  escore_total?: number;
+  escore_percentual?: number;
+  tempo_total_segundos?: number;
+  status?: 'em_progresso' | 'concluido' | 'cancelado';
+  data_conclusao?: Date;
 }

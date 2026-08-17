@@ -1,105 +1,157 @@
-import express from 'express';
-import { pool } from '../database/connection';
-import { authenticate } from '../middleware/auth';
-import { v4 as uuidv4 } from 'uuid';
+import { Router, Request, Response } from 'express';
+import { pool } from '../database';
+import { ResultadoService } from '../services/ResultadoService';
+import { CalculoEscoreService } from '../services/CalculoEscoreService';
 
-const router = express.Router();
+const router = Router();
 
-// GET /api/resultados-testes/usuario/:usuarioId
-router.get('/usuario/:usuarioId', authenticate, async (req, res) => {
+router.post('/', async (req: Request, res: Response) => {
+  try {
+    const { aplicacao_id, usuario_id, teste_id } = req.body;
+
+    if (!aplicacao_id || !usuario_id || !teste_id) {
+      return res.status(400).json({ erro: 'Campos obrigatorios: aplicacao_id, usuario_id, teste_id' });
+    }
+
+    const query = `
+      INSERT INTO resultado_teste (aplicacao_id, usuario_id, teste_id, status)
+      VALUES ($1, $2, $3, 'em_progresso')
+      RETURNING *
+    `;
+
+    const result = await pool.query(query, [aplicacao_id, usuario_id, teste_id]);
+    
+    res.status(201).json(result.rows[0]);
+  } catch (erro) {
+    console.error('Erro ao criar resultado de teste:', erro);
+    res.status(500).json({ erro: 'Erro ao criar resultado de teste' });
+  }
+});
+
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const query = `
+      SELECT 
+        rt.*,
+        u.nome as usuario_nome,
+        u.email as usuario_email,
+        t.titulo as teste_titulo
+      FROM resultado_teste rt
+      LEFT JOIN usuario u ON u.id = rt.usuario_id
+      LEFT JOIN teste t ON t.id = rt.teste_id
+      WHERE rt.id = $1
+    `;
+
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Resultado de teste nao encontrado' });
+    }
+
+    const respostasQuery = `
+      SELECT 
+        rq.*,
+        q.enunciado as questao_enunciado,
+        o.texto as opcao_texto
+      FROM resposta_questao rq
+      LEFT JOIN questao q ON q.id = rq.questao_id
+      LEFT JOIN opcao_resposta o ON o.id = rq.opcao_resposta_id
+      WHERE rq.resultado_teste_id = $1
+      ORDER BY rq.data_criacao
+    `;
+
+    const respostasResult = await pool.query(respostasQuery, [id]);
+    
+    res.json({
+      resultado: result.rows[0],
+      respostas: respostasResult.rows
+    });
+  } catch (erro) {
+    console.error('Erro ao obter resultado de teste:', erro);
+    res.status(500).json({ erro: 'Erro ao obter resultado de teste' });
+  }
+});
+
+router.put('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { escore_total, escore_percentual, tempo_total_segundos, status, data_conclusao } = req.body;
+
+    const updateQuery = `
+      UPDATE resultado_teste
+      SET escore_total = COALESCE($1, escore_total),
+          escore_percentual = COALESCE($2, escore_percentual),
+          tempo_total_segundos = COALESCE($3, tempo_total_segundos),
+          status = COALESCE($4, status),
+          data_conclusao = COALESCE($5, data_conclusao),
+          data_atualizacao = CURRENT_TIMESTAMP
+      WHERE id = $6
+      RETURNING *
+    `;
+
+    const result = await pool.query(updateQuery, [
+      escore_total,
+      escore_percentual,
+      tempo_total_segundos,
+      status,
+      data_conclusao,
+      id
+    ]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Resultado de teste nao encontrado' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (erro) {
+    console.error('Erro ao atualizar resultado de teste:', erro);
+    res.status(500).json({ erro: 'Erro ao atualizar resultado de teste' });
+  }
+});
+
+router.get('/usuario/:usuarioId', async (req: Request, res: Response) => {
   try {
     const { usuarioId } = req.params;
-    const result = await pool.query(
-      `SELECT rt.id, rt.usuario_id, rt.teste_id, rt.pontuacao, rt.percentual, rt.respostas_corretas,
-              rt.total_questoes, rt.tempo_gasto_minutos, rt.data_realizacao, rt.data_criacao,
-              t.titulo as teste_titulo
-       FROM resultados_testes rt
-       LEFT JOIN testes t ON rt.teste_id = t.id
-       WHERE rt.usuario_id = $1
-       ORDER BY rt.data_realizacao DESC`,
-      [usuarioId]
-    );
-    res.status(200).json(result.rows);
-  } catch (error) {
-    console.error('Erro ao listar resultados:', error);
-    res.status(500).json({ error: 'Erro ao listar resultados' });
-  }
-});
+    const { limite = 50, offset = 0, status } = req.query;
 
-// GET /api/resultados-testes/:id
-router.get('/:id', authenticate, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const result = await pool.query(
-      `SELECT rt.id, rt.usuario_id, rt.teste_id, rt.pontuacao, rt.percentual, rt.respostas_corretas,
-              rt.total_questoes, rt.tempo_gasto_minutos, rt.data_realizacao, rt.data_criacao,
-              t.titulo as teste_titulo
-       FROM resultados_testes rt
-       LEFT JOIN testes t ON rt.teste_id = t.id
-       WHERE rt.id = $1`,
-      [id]
-    );
+    let countQuery = 'SELECT COUNT(*) as total FROM resultado_teste WHERE usuario_id = $1';
+    let query = `
+      SELECT 
+        rt.*,
+        t.titulo as teste_titulo,
+        t.descricao as teste_descricao
+      FROM resultado_teste rt
+      LEFT JOIN teste t ON t.id = rt.teste_id
+      WHERE rt.usuario_id = $1
+    `;
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Resultado não encontrado' });
+    const params: any[] = [usuarioId];
+
+    if (status) {
+      countQuery += ' AND status = $2';
+      query += ' AND rt.status = $2';
+      params.push(status);
     }
 
-    res.status(200).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao buscar resultado:', error);
-    res.status(500).json({ error: 'Erro ao buscar resultado' });
-  }
-});
+    query += ` ORDER BY rt.data_inicio DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    params.push(limite, offset);
 
-// POST /api/resultados-testes
-router.post('/', authenticate, async (req, res) => {
-  try {
-    const { usuario_id, teste_id, pontuacao, percentual, respostas_corretas, total_questoes, tempo_gasto_minutos } = req.body;
+    const countResult = await pool.query(countQuery, params.slice(0, params.length - 2));
+    const total = parseInt(countResult.rows[0].total);
 
-    if (!usuario_id || !teste_id || pontuacao === undefined || percentual === undefined || respostas_corretas === undefined || !total_questoes) {
-      return res.status(400).json({ error: 'Campos obrigatórios faltando' });
-    }
-
-    const id = uuidv4();
-    const result = await pool.query(
-      `INSERT INTO resultados_testes (id, usuario_id, teste_id, pontuacao, percentual, respostas_corretas, total_questoes, tempo_gasto_minutos, data_realizacao)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
-       RETURNING id, usuario_id, teste_id, pontuacao, percentual, respostas_corretas, total_questoes, tempo_gasto_minutos, data_realizacao, data_criacao`,
-      [id, usuario_id, teste_id, pontuacao, percentual, respostas_corretas, total_questoes, tempo_gasto_minutos || null]
-    );
-
-    res.status(201).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao criar resultado:', error);
-    res.status(500).json({ error: 'Erro ao criar resultado' });
-  }
-});
-
-// PUT /api/resultados-testes/:id
-router.put('/:id', authenticate, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { pontuacao, percentual, respostas_corretas, tempo_gasto_minutos } = req.body;
-
-    const result = await pool.query(
-      `UPDATE resultados_testes
-       SET pontuacao = COALESCE($2, pontuacao),
-           percentual = COALESCE($3, percentual),
-           respostas_corretas = COALESCE($4, respostas_corretas),
-           tempo_gasto_minutos = COALESCE($5, tempo_gasto_minutos)
-       WHERE id = $1
-       RETURNING id, usuario_id, teste_id, pontuacao, percentual, respostas_corretas, total_questoes, tempo_gasto_minutos, data_realizacao, data_criacao`,
-      [id, pontuacao || null, percentual || null, respostas_corretas || null, tempo_gasto_minutos || null]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Resultado não encontrado' });
-    }
-
-    res.status(200).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao atualizar resultado:', error);
-    res.status(500).json({ error: 'Erro ao atualizar resultado' });
+    const result = await pool.query(query, params);
+    
+    res.json({
+      dados: result.rows,
+      total,
+      limite: parseInt(limite as string),
+      offset: parseInt(offset as string)
+    });
+  } catch (erro) {
+    console.error('Erro ao obter resultados de testes do usuario:', erro);
+    res.status(500).json({ erro: 'Erro ao obter resultados de testes' });
   }
 });
 

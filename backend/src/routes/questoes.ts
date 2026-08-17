@@ -1,107 +1,149 @@
-import express from 'express';
-import { pool } from '../database/connection';
-import { authenticate } from '../middleware/auth';
-import { v4 as uuidv4 } from 'uuid';
+import { Router, Request, Response } from 'express';
+import { pool } from '../database';
+import { validateSchema } from '../middleware/validate';
+import { Questao, CategoriaTeste, OpcaoResposta } from '../models/Questao';
 
-const router = express.Router();
+const router = Router();
 
-// GET /api/questoes/:testeId
-router.get('/:testeId', authenticate, async (req, res) => {
+router.get('/teste/:testeId', async (req: Request, res: Response) => {
   try {
     const { testeId } = req.params;
-    const result = await pool.query(
-      `SELECT id, teste_id, enunciado, tipo, ordem, data_criacao, data_atualizacao
-       FROM questoes
-       WHERE teste_id = $1
-       ORDER BY ordem ASC`,
-      [testeId]
-    );
-    res.status(200).json(result.rows);
-  } catch (error) {
-    console.error('Erro ao listar questões:', error);
-    res.status(500).json({ error: 'Erro ao listar questões' });
+    const { limite = 100, offset = 0 } = req.query;
+
+    const countQuery = `
+      SELECT COUNT(*) as total FROM questao q
+      WHERE q.ativa = true
+    `;
+    const countResult = await pool.query(countQuery);
+    const total = parseInt(countResult.rows[0].total);
+
+    const query = `
+      SELECT 
+        q.*,
+        json_agg(
+          json_build_object(
+            'id', o.id,
+            'texto', o.texto,
+            'correta', o.correta,
+            'peso_pontuacao', o.peso_pontuacao,
+            'ordem', o.ordem
+          ) ORDER BY o.ordem
+        ) as opcoes
+      FROM questao q
+      LEFT JOIN opcao_resposta o ON o.questao_id = q.id
+      WHERE q.ativa = true
+      GROUP BY q.id
+      ORDER BY q.data_criacao DESC
+      LIMIT $1 OFFSET $2
+    `;
+
+    const result = await pool.query(query, [limite, offset]);
+    
+    res.json({
+      dados: result.rows,
+      total,
+      limite: parseInt(limite as string),
+      offset: parseInt(offset as string)
+    });
+  } catch (erro) {
+    console.error('Erro ao obter questoes do teste:', erro);
+    res.status(500).json({ erro: 'Erro ao obter questoes' });
   }
 });
 
-// POST /api/questoes
-router.post('/', authenticate, async (req, res) => {
-  try {
-    const { teste_id, enunciado, tipo, ordem } = req.body;
-
-    if (!teste_id || !enunciado || !tipo || ordem === undefined) {
-      return res.status(400).json({ error: 'teste_id, enunciado, tipo e ordem são obrigatórios' });
-    }
-
-    // Verificar se teste existe
-    const testeCheck = await pool.query(
-      'SELECT id FROM testes WHERE id = $1',
-      [teste_id]
-    );
-    if (testeCheck.rows.length === 0) {
-      return res.status(400).json({ error: 'Teste não encontrado' });
-    }
-
-    const id = uuidv4();
-    const result = await pool.query(
-      `INSERT INTO questoes (id, teste_id, enunciado, tipo, ordem)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, teste_id, enunciado, tipo, ordem, data_criacao, data_atualizacao`,
-      [id, teste_id, enunciado, tipo, ordem]
-    );
-
-    res.status(201).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao criar questão:', error);
-    res.status(500).json({ error: 'Erro ao criar questão' });
-  }
-});
-
-// PUT /api/questoes/:id
-router.put('/:id', authenticate, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { enunciado, tipo, ordem } = req.body;
-
-    const result = await pool.query(
-      `UPDATE questoes
-       SET enunciado = COALESCE($2, enunciado),
-           tipo = COALESCE($3, tipo),
-           ordem = COALESCE($4, ordem),
-           data_atualizacao = CURRENT_TIMESTAMP
-       WHERE id = $1
-       RETURNING id, teste_id, enunciado, tipo, ordem, data_criacao, data_atualizacao`,
-      [id, enunciado || null, tipo || null, ordem || null]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Questão não encontrada' });
-    }
-
-    res.status(200).json(result.rows[0]);
-  } catch (error) {
-    console.error('Erro ao atualizar questão:', error);
-    res.status(500).json({ error: 'Erro ao atualizar questão' });
-  }
-});
-
-// DELETE /api/questoes/:id
-router.delete('/:id', authenticate, async (req, res) => {
+router.get('/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
-    const result = await pool.query(
-      'DELETE FROM questoes WHERE id = $1 RETURNING id',
-      [id]
-    );
+    const query = `
+      SELECT 
+        q.*,
+        json_agg(
+          json_build_object(
+            'id', o.id,
+            'texto', o.texto,
+            'correta', o.correta,
+            'peso_pontuacao', o.peso_pontuacao,
+            'ordem', o.ordem
+          ) ORDER BY o.ordem
+        ) as opcoes
+      FROM questao q
+      LEFT JOIN opcao_resposta o ON o.questao_id = q.id
+      WHERE q.id = $1
+      GROUP BY q.id
+    `;
 
+    const result = await pool.query(query, [id]);
+    
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Questão não encontrada' });
+      return res.status(404).json({ erro: 'Questao nao encontrada' });
     }
 
-    res.status(204).send();
-  } catch (error) {
-    console.error('Erro ao deletar questão:', error);
-    res.status(500).json({ error: 'Erro ao deletar questão' });
+    res.json(result.rows[0]);
+  } catch (erro) {
+    console.error('Erro ao obter questao:', erro);
+    res.status(500).json({ erro: 'Erro ao obter questao' });
+  }
+});
+
+router.put('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { enunciado, categoria_id, tipo, dificuldade, ativa } = req.body;
+
+    const updateQuery = `
+      UPDATE questao
+      SET enunciado = COALESCE($1, enunciado),
+          categoria_id = COALESCE($2, categoria_id),
+          tipo = COALESCE($3, tipo),
+          dificuldade = COALESCE($4, dificuldade),
+          ativa = COALESCE($5, ativa),
+          data_atualizacao = CURRENT_TIMESTAMP
+      WHERE id = $6
+      RETURNING *
+    `;
+
+    const result = await pool.query(updateQuery, [
+      enunciado,
+      categoria_id,
+      tipo,
+      dificuldade,
+      ativa,
+      id
+    ]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Questao nao encontrada' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (erro) {
+    console.error('Erro ao atualizar questao:', erro);
+    res.status(500).json({ erro: 'Erro ao atualizar questao' });
+  }
+});
+
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const deleteQuery = `
+      UPDATE questao
+      SET ativa = false, data_atualizacao = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING *
+    `;
+
+    const result = await pool.query(deleteQuery, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Questao nao encontrada' });
+    }
+
+    res.json({ mensagem: 'Questao deletada com sucesso' });
+  } catch (erro) {
+    console.error('Erro ao deletar questao:', erro);
+    res.status(500).json({ erro: 'Erro ao deletar questao' });
   }
 });
 

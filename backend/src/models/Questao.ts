@@ -1,22 +1,29 @@
 export interface Questao {
   id: string;
-  teste_id: string;
+  categoria_id: string;
   enunciado: string;
-  tipo: 'multipla_escolha' | 'verdadeiro_falso' | 'dissertativa';
-  ordem: number;
+  tipo: 'multipla_escolha' | 'verdadeiro_falso' | 'aberta' | 'dissertativa';
+  dificuldade: 'facil' | 'media' | 'dificil';
+  ativa: boolean;
   data_criacao: Date;
   data_atualizacao: Date;
 }
 
-export interface CriarQuestaoDTO {
-  teste_id: string;
-  enunciado: string;
-  tipo: 'multipla_escolha' | 'verdadeiro_falso' | 'dissertativa';
-  ordem: number;
+export interface CategoriaTeste {
+  id: string;
+  nome: string;
+  descricao: string;
+  ativa: boolean;
+  data_criacao: Date;
+  data_atualizacao: Date;
 }
 
-export interface AtualizarQuestaoDTO {
-  enunciado?: string;
-  tipo?: 'multipla_escolha' | 'verdadeiro_falso' | 'dissertativa';
-  ordem?: number;
+export interface OpcaoResposta {
+  id: string;
+  questao_id: string;
+  texto: string;
+  correta: boolean;
+  peso_pontuacao: number;
+  ordem: number;
+  data_criacao: Date;
 }
